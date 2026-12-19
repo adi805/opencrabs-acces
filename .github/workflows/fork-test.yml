@@ -1,0 +1,87 @@
+name: Fork test with Forge (linux-amd64)
+
+# Fork-only. Runs a targeted Rust regression test on a GitHub-hosted runner so
+# the VPS never has to compile this crate (and its ~12 GB target dir). The fork
+# is public, so standard hosted runner minutes are free and nothing is billed.
+# Compiles through Forge (pinned, SHA-256 verified) with the same ci profile
+# the main CI test legs use.
+
+on:
+  push:
+    branches: ['fix/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  FORGE_VERSION: v0.2.3
+
+jobs:
+  test:
+    name: channel session default provider (forge)
+    if: github.repository != 'opencrabs/opencrabs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.1
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+
+      - name: Install mold + ALSA + X11 dev (Linux)
+        run: sudo apt-get update -qq && sudo apt-get install -y mold clang libasound2-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Install Forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/0xtlt/forge/releases/download/$FORGE_VERSION"
+          asset="forge-$FORGE_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          tmp="$(mktemp -d)"
+          curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
+          curl -fsSL "$base/$asset" -o "$tmp/$asset"
+          (cd "$tmp" && grep " $asset\$" SHA256SUMS.txt | sha256sum -c -)
+          mkdir -p "$HOME/.forge"
+          tar -xzf "$tmp/$asset" -C "$HOME/.forge"
+          rm -rf "$tmp"
+          echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.forge/bin:$PATH"
+          forge setup
+          forge doctor
+
+      - name: Run regression tests through Forge
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+        # One compile unit at a time: the hosted VM is 4 vCPU / 16 GB and two
+        # concurrent rustc units evict it (#2699). A filter that matches no
+        # test exits 0, so both test names are asserted in the log afterwards.
+        run: |
+          export PATH="$HOME/.forge/bin:$PATH"
+          export CARGO_BUILD_JOBS=1
+          set -o pipefail
+          forge test --no-llvm-fallback --locked --profile ci --lib \
+            channel_session_default_provider_precedence -- --nocapture \
+            2>&1 | tee /tmp/forge-test.log
+          for t in explicit_default_beats_globally_most_recent_session_provider \
+                   recent_session_provider_is_inherited_without_explicit_default; do
+            grep -q "$t" /tmp/forge-test.log || {
+              echo "::error::zero-match: $t did not run"
+              exit 1
+            }
+          done
+          grep -q 'test result: ok\. 2 passed; 0 failed' /tmp/forge-test.log
