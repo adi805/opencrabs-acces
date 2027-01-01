@@ -38,11 +38,11 @@ async fn new_target_honours_explicit_chat_and_thread() {
     // topic id paired with a private chat (positive id) is refused, and
     // this test's subject is that an explicit pair is honoured verbatim,
     // not the DM guard.
-    let input = json!({ "chat_id": -1_005_642_213_292_i64, "thread_id": 17 });
+    let input = json!({ "chat_id": -1_000_123_456_789_i64, "thread_id": 17 });
     let target = resolve_new_target(&input, Uuid::nil(), &empty_state())
         .await
         .expect("explicit chat must resolve");
-    assert_eq!(target.chat_id, -1_005_642_213_292);
+    assert_eq!(target.chat_id, -1_000_123_456_789);
     assert_eq!(target.thread_id, Some(ThreadId(MessageId(17))));
 }
 
@@ -58,14 +58,14 @@ async fn new_target_inherits_session_origin_topic() {
     let state = empty_state();
     let session_id = Uuid::from_u128(0xABCD);
     state
-        .register_session_chat(session_id, -1_005_642_213_292, Some(42))
+        .register_session_chat(session_id, -1_000_123_456_789, Some(42))
         .await;
 
-    let input = json!({ "chat_id": -1_005_642_213_292_i64 });
+    let input = json!({ "chat_id": -1_000_123_456_789_i64 });
     let target = resolve_new_target(&input, session_id, &state)
         .await
         .expect("session chat must resolve");
-    assert_eq!(target.chat_id, -1_005_642_213_292);
+    assert_eq!(target.chat_id, -1_000_123_456_789);
     assert_eq!(target.thread_id, Some(ThreadId(MessageId(42))));
 }
 
